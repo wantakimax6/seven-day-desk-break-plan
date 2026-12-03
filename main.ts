@@ -33,7 +33,29 @@ Sun Rest day: 5-min walk, then breathe in 4, out 6, x6, eyes far away.`;
 
 const MIN_CHARS = 1;
 const MAX_CHARS = 1000;
+const MAX_ACTIVE_SECONDS = 300; // five minutes, the brief's per-day cap
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+// Estimate how many seconds of activity one day's routine asks for,
+// so the five-minute cap can be checked instead of trusted. Timed
+// holds ("hold 5s x5") count once per repeat, a hold done "each side"
+// counts twice, and a "5-min walk" counts as 300 seconds. Eye rest
+// and breathing resets are pauses, not activity, so seconds spent on
+// them are left out of the total.
+function activeSeconds(line: string): number {
+  let total = 0;
+  for (const segment of line.split(";")) {
+    const walk = segment.match(/(\d+)-min/);
+    if (walk) total += Number(walk[1]) * 60;
+    if (/eyes|look|breath/i.test(segment)) continue;
+    for (const match of segment.matchAll(/(\d+)\s*s(?:\s*x(\d+))?/g)) {
+      let seconds = Number(match[1]) * (match[2] ? Number(match[2]) : 1);
+      if (/each side/.test(segment)) seconds *= 2;
+      total += seconds;
+    }
+  }
+  return total;
+}
 
 // Validate the plan against every condition the gate cares about, and
 // throw on the first violation so a bad plan can never be written.
@@ -67,15 +89,32 @@ function checkPlan(plan: string): void {
       throw new Error(`Plan is missing its ${day} routine.`);
     }
   }
-  // Every day must carry eye rest and a breathing reset, the two
-  // elements the brief asks for alongside stretches and posture work.
+  // Every day must carry all four elements the brief asks for: a
+  // workday time (or, on the rest day, the length of the walk), exact
+  // holds or reps, eye rest and a breathing reset. A routine missing
+  // any one of them would not be a complete desk break, so reject
+  // the plan instead of writing a partial day.
   for (const line of plan.split("\n")) {
     if (!DAYS.some((day) => line.startsWith(day + " "))) continue;
+    if (!/\d{1,2}:\d{2}|5-min/.test(line)) {
+      throw new Error(`Routine is missing its workday time: ${line}`);
+    }
+    if (!/\d+\s*s(\s*x\d+)?|x\d+|\d+\s*(each way|reps?|breaths?)/i.test(line)) {
+      throw new Error(`Routine is missing exact holds or reps: ${line}`);
+    }
     if (!/eyes|look away/i.test(line)) {
       throw new Error(`Routine is missing eye rest: ${line}`);
     }
     if (!/breath/i.test(line)) {
       throw new Error(`Routine is missing a breathing reset: ${line}`);
+    }
+    // The brief promises five minutes a day: no routine may ask for
+    // more than five minutes of activity, however it is worded.
+    const seconds = activeSeconds(line);
+    if (seconds > MAX_ACTIVE_SECONDS) {
+      throw new Error(
+        `Routine exceeds five minutes of activity (${seconds}s): ${line}`,
+      );
     }
   }
 }
